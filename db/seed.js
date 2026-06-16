@@ -1,14 +1,14 @@
 'use strict';
 
 /**
- * DB 스키마를 생성하고 운세 데이터를 채워 넣는다.
+ * DB 스키마를 생성하고 운세 데이터를 채워 넣는다. (Turso / libSQL)
  * 실행:  npm run db:init
  * 이미 데이터가 있으면 다시 채우지 않는다(멱등).
  */
 
 const fs = require('fs');
 const path = require('path');
-const pool = require('./pool');
+const db = require('./client');
 
 const ZODIAC = [
   [0, '쥐띠', '쥐', '🐭', '재치 있고 부지런하며 기회를 잘 포착합니다.'],
@@ -87,68 +87,54 @@ const LUCKY = [
 ];
 
 async function seed() {
-  const client = await pool.connect();
   try {
+    // 스키마 생성 (여러 문장 실행)
     const schema = fs.readFileSync(path.join(__dirname, 'schema.sql'), 'utf8');
-    await client.query(schema);
+    await db.executeMultiple(schema);
     console.log('[seed] 스키마 생성 완료');
 
-    await client.query('BEGIN');
-
     // zodiac (멱등 upsert)
-    for (const [id, name, animal, emoji, desc] of ZODIAC) {
-      await client.query(
-        `INSERT INTO zodiac (id, name, animal, emoji, description)
-         VALUES ($1, $2, $3, $4, $5)
-         ON CONFLICT (id) DO UPDATE
-           SET name = EXCLUDED.name, animal = EXCLUDED.animal,
-               emoji = EXCLUDED.emoji, description = EXCLUDED.description`,
-        [id, name, animal, emoji, desc]
-      );
-    }
+    const zodiacStmts = ZODIAC.map(([id, name, animal, emoji, desc]) => ({
+      sql: `INSERT INTO zodiac (id, name, animal, emoji, description)
+            VALUES (?, ?, ?, ?, ?)
+            ON CONFLICT(id) DO UPDATE SET
+              name = excluded.name, animal = excluded.animal,
+              emoji = excluded.emoji, description = excluded.description`,
+      args: [id, name, animal, emoji, desc],
+    }));
+    await db.batch(zodiacStmts, 'write');
     console.log(`[seed] 띠 ${ZODIAC.length}개 입력 완료`);
 
     // fortune_messages — 비어있을 때만 채운다
-    const { rows } = await client.query(
-      'SELECT COUNT(*)::int AS n FROM fortune_messages'
-    );
-    if (rows[0].n === 0) {
-      for (const [category, level, message] of MESSAGES) {
-        await client.query(
-          'INSERT INTO fortune_messages (category, level, message) VALUES ($1, $2, $3)',
-          [category, level, message]
-        );
-      }
+    const msgCount = await db.execute('SELECT COUNT(*) AS n FROM fortune_messages');
+    if (Number(msgCount.rows[0].n) === 0) {
+      const stmts = MESSAGES.map(([category, level, message]) => ({
+        sql: 'INSERT INTO fortune_messages (category, level, message) VALUES (?, ?, ?)',
+        args: [category, level, message],
+      }));
+      await db.batch(stmts, 'write');
       console.log(`[seed] 운세 문구 ${MESSAGES.length}개 입력 완료`);
     } else {
-      console.log(`[seed] 운세 문구가 이미 ${rows[0].n}개 존재 — 건너뜀`);
+      console.log(`[seed] 운세 문구가 이미 ${msgCount.rows[0].n}개 존재 — 건너뜀`);
     }
 
     // lucky_items — 비어있을 때만 채운다
-    const lucky = await client.query(
-      'SELECT COUNT(*)::int AS n FROM lucky_items'
-    );
-    if (lucky.rows[0].n === 0) {
-      for (const [kind, value] of LUCKY) {
-        await client.query(
-          'INSERT INTO lucky_items (kind, value) VALUES ($1, $2)',
-          [kind, value]
-        );
-      }
+    const luckyCount = await db.execute('SELECT COUNT(*) AS n FROM lucky_items');
+    if (Number(luckyCount.rows[0].n) === 0) {
+      const stmts = LUCKY.map(([kind, value]) => ({
+        sql: 'INSERT INTO lucky_items (kind, value) VALUES (?, ?)',
+        args: [kind, value],
+      }));
+      await db.batch(stmts, 'write');
       console.log(`[seed] 행운 아이템 ${LUCKY.length}개 입력 완료`);
     } else {
-      console.log(`[seed] 행운 아이템이 이미 존재 — 건너뜀`);
+      console.log('[seed] 행운 아이템이 이미 존재 — 건너뜀');
     }
 
-    await client.query('COMMIT');
     console.log('[seed] 완료 ✅');
   } catch (err) {
-    await client.query('ROLLBACK').catch(() => {});
     console.error('[seed] 실패:', err.message);
     process.exitCode = 1;
-  } finally {
-    client.release();
-    await pool.end();
   }
 }
 

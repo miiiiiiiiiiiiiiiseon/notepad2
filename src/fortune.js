@@ -1,6 +1,6 @@
 'use strict';
 
-const pool = require('../db/pool');
+const db = require('../db/client');
 
 const CATEGORIES = ['총운', '애정운', '금전운', '건강운'];
 
@@ -43,9 +43,9 @@ let cache = null;
 async function loadData() {
   if (cache) return cache;
   const [msgs, lucky, zodiac] = await Promise.all([
-    pool.query('SELECT category, level, message FROM fortune_messages ORDER BY id'),
-    pool.query('SELECT kind, value FROM lucky_items ORDER BY id'),
-    pool.query('SELECT id, name, animal, emoji, description FROM zodiac ORDER BY id'),
+    db.execute('SELECT category, level, message FROM fortune_messages ORDER BY id'),
+    db.execute('SELECT kind, value FROM lucky_items ORDER BY id'),
+    db.execute('SELECT id, name, animal, emoji, description FROM zodiac ORDER BY id'),
   ]);
 
   const byCategory = {};

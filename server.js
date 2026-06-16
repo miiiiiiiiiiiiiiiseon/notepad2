@@ -3,7 +3,7 @@
 require('dotenv').config();
 const path = require('path');
 const express = require('express');
-const pool = require('./db/pool');
+const db = require('./db/client');
 const fortune = require('./src/fortune');
 
 const app = express();
@@ -59,10 +59,10 @@ app.get('/api/fortune/birth', async (req, res) => {
 async function start() {
   try {
     // 시작 시 DB 연결 확인 (실패해도 서버는 떠서 헬스체크/안내는 가능)
-    await pool.query('SELECT 1');
+    await db.execute('SELECT 1');
     console.log('[server] DB 연결 확인 완료');
   } catch (err) {
-    console.error('[server] DB 연결 실패 — DATABASE_URL을 확인하세요:', err.message);
+    console.error('[server] DB 연결 실패 — TURSO_DATABASE_URL/TURSO_AUTH_TOKEN을 확인하세요:', err.message);
   }
   app.listen(PORT, () => {
     console.log(`[server] http://localhost:${PORT} 에서 실행 중`);
